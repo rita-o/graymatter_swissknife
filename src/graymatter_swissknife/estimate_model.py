@@ -5,7 +5,7 @@ import numpy as np
 from .powderaverage.powderaverage import powder_average, normalize_sigma, save_data_as_npz
 from .models.find_model import find_model
 from .models.parameters.acq_parameters import AcquisitionParameters
-from .models.parameters.save_parameters import save_estimations_as_nifti, save_initialization_as_nifti
+from .models.parameters.save_parameters import save_estimations_as_nifti, save_initialization_as_nifti, save_residuals_as_nifti
 from .nls.nls import nls_parallel
 from .nls.gridsearch import find_nls_initialization
 
@@ -157,7 +157,7 @@ def estimate_model(model_name, dwi_path, bvals_path, delta_path, small_delta, lo
                 save_initialization_as_nifti(initial_gt, microstruct_model, powder_average_path, updated_mask_path, out_path)
 
         # Compute the NLS estimations
-        estimations, estimation_init = nls_parallel(
+        estimations, estimation_init, residuals = nls_parallel(
             signal,
             voxel_nb,
             microstruct_model,
@@ -167,15 +167,15 @@ def estimate_model(model_name, dwi_path, bvals_path, delta_path, small_delta, lo
             initial_gt=initial_gt,
             n_cores=n_cores
         )
-
-    
+        
+       
     ##########################################################################
     # XGBoost
     ##########################################################################
 
     elif optimization_method == 'xgboost':
+        
         # Import the XGBoost functions
-        from .xgboost.define_xgboost_model import define_xgboost_model
         from .xgboost.apply_xgboost_model import apply_xgboost_model
 
         # No initialization in XGBoost
@@ -184,14 +184,44 @@ def estimate_model(model_name, dwi_path, bvals_path, delta_path, small_delta, lo
         # Check if the XGBoost model path is provided
         assert xgboost_model_path is not None, "The XGBoost model path must be provided, either to save or load the model."
 
-        # Define the XGBoost model from a file or generate and train it
-        n_training_samples = 1000000
-        xgboost_model = define_xgboost_model(xgboost_model_path, retrain_xgboost, 
-                                             microstruct_model, acq_param, n_training_samples, sigma, force_cpu, n_cores)
+        # Check if the user wants to force the CPU if the GPU has low memory
+        if force_cpu:
+            device = 'cpu'
+        else:
+            device = 'gpu'  # Use GPU acceleration
+            
+        # Load pretrained model
+        from xgboost import XGBRegressor
+        xgboost_model = XGBRegressor(
+                                        tree_method="hist", 
+                                        n_estimators=512,
+                                        early_stopping_rounds=64,
+                                        n_jobs=n_cores,
+                                        max_depth=16,
+                                        multi_strategy="one_output_per_tree",
+                                        subsample=0.6,
+                                        device=device
+                                     )
+        if os.path.exists(xgboost_model_path) and not retrain_xgboost:
+            # Load the XGBoost model
+            logging.info(f"Existing XGBoost model found at {xgboost_model_path}. Loading it.")
+            xgboost_model.load_model(xgboost_model_path)
+        else:
+            logging.info(f"No XGBoost model found, problem. Stopping.")
+            return
         
         # Apply the XGBoost model
         estimations = apply_xgboost_model(xgboost_model, signal, microstruct_model)
-    
+        
+        # Get residuals
+        non_corrected_model = (
+            microstruct_model.non_corrected_model
+            if microstruct_model.has_noise_correction
+            else microstruct_model
+        )
+        s_pred = np.array([non_corrected_model.get_signal(params, acq_param) for params in estimations]) 
+        residuals = signal - s_pred
+        
     ##########################################################################
     # XGBoost_powered_NLS
     ##########################################################################
@@ -202,27 +232,61 @@ def estimate_model(model_name, dwi_path, bvals_path, delta_path, small_delta, lo
         from .xgboost.define_xgboost_forward_model import define_xgboost_forward_model
         from .xgboost.xgboost_powered_nls import xgboost_powered_nls_parallel
         from .xgboost.xgboost_powered_gridsearch import find_nls_initialization_with_xgboost
+        from .xgboost.apply_xgboost_model import apply_xgboost_model
 
         # No initialization in XGBoost
         estimation_init = None
 
         # Check if the XGBoost model path is provided
         assert xgboost_model_path is not None, "The XGBoost model path must be provided, either to save or load the model."
-
-        # Define the XGBoost model from a file or generate and train it
-        n_training_samples = 1000000
-        if microstruct_model.has_noise_correction:
-            xgb_forward_model = microstruct_model.non_corrected_model
-        else:
-            xgb_forward_model = microstruct_model
-        xgboost_model = define_xgboost_forward_model(xgboost_model_path, retrain_xgboost, 
-                                                     xgb_forward_model, acq_param, n_training_samples, force_cpu, n_cores)
         
+        # Quentin
+        # # Define the XGBoost model from a file or generate and train it
+        # n_training_samples = 1000000
+        # if microstruct_model.has_noise_correction:
+        #     xgb_forward_model = microstruct_model.non_corrected_model
+        # else:
+        #     xgb_forward_model = microstruct_model
+        # xgboost_model = define_xgboost_forward_model(xgboost_model_path, retrain_xgboost, 
+                                                    # xgb_forward_model, acq_param, n_training_samples, force_cpu, n_cores)
+         # Compute the initial Ground Truth to start the NLS with if requested
+         # initial_gt = find_nls_initialization_with_xgboost(
+         #     xgboost_model, signal, sigma, voxel_nb, acq_param, microstruct_model, grid_search_nb_points, debug=debug
+         # )
+         
+        # Check if the user wants to force the CPU if the GPU has low memory
+        if force_cpu:
+            device = 'cpu'
+        else:
+            device = 'gpu'  # Use GPU acceleration
+            
+        # Load pretrained model
+        from xgboost import XGBRegressor
+        xgboost_model = XGBRegressor(
+                                        tree_method="hist", 
+                                        n_estimators=512,
+                                        early_stopping_rounds=64,
+                                        n_jobs=n_cores,
+                                        max_depth=16,
+                                        multi_strategy="one_output_per_tree",
+                                        subsample=0.6,
+                                        device=device
+                                     )
+        if os.path.exists(xgboost_model_path) and not retrain_xgboost:
+            # Load the XGBoost model
+            logging.info(f"Existing XGBoost model found at {xgboost_model_path}. Loading it.")
+            xgboost_model.load_model(xgboost_model_path)
+        else:
+            logging.info(f"No XGBoost model found, problem. Stopping.")
+            return
+        
+        # Apply the XGBoost model
+        initial_gt = apply_xgboost_model(xgboost_model, signal, microstruct_model)
+        initial_gt = np.hstack((initial_gt, np.array([sigma]).T))
 
-        # Compute the initial Ground Truth to start the NLS with if requested
-        initial_gt = find_nls_initialization_with_xgboost(
-            xgboost_model, signal, sigma, voxel_nb, acq_param, microstruct_model, grid_search_nb_points, debug=debug
-        )
+        if debug:
+            logging.info(f'initial_gt shape : {initial_gt.shape}')
+            
         # Print how many problems were found in the initialization
         if debug:
             problematic_init_mask = np.any(np.isinf(initial_gt), axis=1) | np.any(np.isnan(initial_gt), axis=1)
@@ -236,16 +300,28 @@ def estimate_model(model_name, dwi_path, bvals_path, delta_path, small_delta, lo
         if save_nls_initialization:
             save_initialization_as_nifti(initial_gt, microstruct_model, powder_average_path, updated_mask_path, out_path)
 
+        # Quentin
         # Compute the NLS estimations
-        estimations, estimation_init = xgboost_powered_nls_parallel(
-            xgboost_model, 
+        # estimations, estimation_init = xgboost_powered_nls_parallel(
+        #     xgboost_model, 
+        #     signal,
+        #     voxel_nb,
+        #     microstruct_model,
+        #     nls_param_lim=parameter_limits,
+        #     max_nls_verif=max_nls_verif,
+        #     initial_gt=initial_gt
+        # )
+        estimations, estimation_init, residuals = nls_parallel(
             signal,
             voxel_nb,
             microstruct_model,
+            acq_param,
             nls_param_lim=parameter_limits,
             max_nls_verif=max_nls_verif,
-            initial_gt=initial_gt
+            initial_gt=initial_gt,
+            n_cores=n_cores
         )
+        
     
     else:
         raise ValueError("The optimization method must be 'NLS' or 'XGBoost'.")
@@ -260,6 +336,9 @@ def estimate_model(model_name, dwi_path, bvals_path, delta_path, small_delta, lo
 
     # Save the model parameters as nifti
     save_estimations_as_nifti(estimations, microstruct_model, powder_average_path, updated_mask_path, out_path, optimization_method)
+    
+    # Save residuals
+    save_residuals_as_nifti(residuals, powder_average_path, updated_mask_path, out_path, filename="mean_residuals")
 
 
 if __name__ == '__main__':

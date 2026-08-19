@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache 2.0
 
 from .estimate_model_noiseless import estimate_model_noiseless
+from .estimate_joint_model_noiseless import estimate_joint_model_noiseless
 from .estimate_model import estimate_model
 from .deprecated.estimate_model_folded_normal import estimate_model_folded_normal
 from .powderaverage import *
