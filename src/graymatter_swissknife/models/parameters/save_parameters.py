@@ -65,3 +65,46 @@ def save_initialization_as_nifti(initializations, model, powder_average_path, ma
         param_map_nifti = nib.Nifti1Image(param_map, aff, hdr)
         nib.save(param_map_nifti, f'{out_path}/{model.name.lower()}_{param_name.lower()}_initialization.nii.gz')
         logging.info(f'{model.name.lower()}_{param_name.lower()}_initialization.nii.gz saved in {out_path}')
+        
+def save_residuals_as_nifti(
+    residuals,
+    powder_average_path,
+    mask_path,
+    out_path,
+    filename="residuals.nii.gz"
+):
+
+    # affine + header
+    nii = nib.load(powder_average_path)
+    aff, hdr = nii.affine, nii.header
+
+    powder_average = nii.get_fdata()
+
+    if powder_average.ndim == 4:
+        powder_average = np.sum(powder_average, axis=-1)
+
+    # mask
+    if mask_path is not None:
+
+        mask_threshold = 0
+
+        mask = nib.load(mask_path).get_fdata()
+        mask = (mask > mask_threshold).astype(bool)
+
+        #mask = mask & (~np.isnan(powder_average))
+
+    else:
+        mask = ~np.isnan(powder_average)
+
+    n_bvals = residuals.shape[-1]
+    residual_map = np.full(mask.shape + (n_bvals,), np.nan)
+
+    # fill masked voxels
+    residual_map[mask, :] = residuals
+
+    # save nifti
+    residual_nifti = nib.Nifti1Image(residual_map, aff, hdr)
+
+    nib.save(residual_nifti, f'{out_path}/{filename}.nii.gz')
+
+    logging.info(f'{filename} saved in {out_path}')
