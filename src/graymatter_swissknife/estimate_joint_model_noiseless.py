@@ -8,10 +8,8 @@ from .models.parameters.acq_parameters import AcquisitionParameters
 from .models.parameters.save_parameters import save_estimations_as_nifti, save_initialization_as_nifti, save_residuals_as_nifti
 from .nls.gridsearch import find_nls_initialization
 from .nls.nls_joint import nls_joint_parallel
-
-# Adapt this import to the location of your class
-from .models.SANDI_INTRA.sandi_joint_dwi_dmrs import Sandi_joint_dwi_dmrs
-from copy import deepcopy
+from .models.SANDI.sandi_joint_dwi_dmrs import Sandi_joint_dwi_dmrs
+from .models.SANDIX.sandix_joint_dwi_dmrs import Sandix_joint_dwi_dmrs
 
 
 def prepare_modality(
@@ -227,11 +225,20 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
     voxel_nb = water["voxel_nb"]
 
     # Combine model
-    joint_model = Sandi_joint_dwi_dmrs(
-        water_model=water["model"],
-        metabolite_model=metab["model"],
-    )
-    
+    if water["model"].name=='SANDI':
+        joint_model = Sandi_joint_dwi_dmrs(
+            water_model=water["model"],
+            metabolite_model=metab["model"],
+        )
+        print('Doing a Sandi water combined with Sandi intracellular metab model')
+    elif water["model"].name=='SANDIX':
+        joint_model = Sandix_joint_dwi_dmrs(
+            water_model=water["model"],
+            metabolite_model=metab["model"],
+        )
+        print('Doing a Sandix water combined with Sandi intracellular metab model')
+
+        
     # Combine initial GT
     initial_gt_water = water["initial_gt"]
     initial_gt_metab = metab["initial_gt"]

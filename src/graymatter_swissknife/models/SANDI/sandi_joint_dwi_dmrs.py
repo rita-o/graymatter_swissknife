@@ -5,35 +5,30 @@ class Sandi_joint_dwi_dmrs:
     """
     Joint fit of water SANDI and intracellular metabolite SANDI.
 
-    Joint parameters
-    ----------------
-    x = [
-        Di_water,
-        De_water,
-        f_total,
-        rs_water,
-        fs_relative,  # shared conditional intracellular soma fraction
-        Di_metab,
-        rs_metab,
-    ]
+    >> Joint parameters:
+            [Di_water,
+            De_water,
+            f_total,
+            rs_water,     # shared parameter
+            fs_relative,  # shared parameter
+            Di_metab,
+            ]
 
-    Water parameters
-    ----------------
-    [
-        Di_water,
-        De_water,
-        f_total,
-        rs_water,
-        fs_relative,
-    ]
 
-    Metabolite parameters
-    ---------------------
-    [
-        Di_metab,
+    >> Water parameters:
+            [Di_water,
+            De_water,
+            f_total,
+            rs_water,
+            fs_relative,
+            ]
+
+
+    >> Metabolite parameters
+        [Di_metab,
         rs_metab,
         fs_relative,
-    ]
+        ]
     """
 
     def __init__(
