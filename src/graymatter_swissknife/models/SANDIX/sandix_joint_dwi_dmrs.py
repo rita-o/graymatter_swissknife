@@ -10,9 +10,10 @@ class Sandix_joint_dwi_dmrs:
             Di_water,
             De_water,
             f_total,
-            rs_water,     # shared parameter
-            fs_relative,  # shared parameter
+            rs,  # shared parameter
+            fs_relative_water,
             Di_metab,
+            fs_relative_metab,
             ]
 
 
@@ -21,15 +22,15 @@ class Sandix_joint_dwi_dmrs:
             Di_water,
             De_water,
             f_total,
-            rs_water,
-            fs_relative,
+            rs,
+            fs_relative_water,
             ]
 
 
     >> Metabolite parameters
         [Di_metab,
-        rs_metab,
-        fs_relative,
+        rs,  # shared with water
+        fs_relative_metab,
         ]
     """
 
@@ -43,7 +44,8 @@ class Sandix_joint_dwi_dmrs:
         self.water_model = water_model
         self.metabolite_model = metabolite_model
 
-        self.n_params = 7
+        self.n_params = 8
+        self.ordered_diffusivity_indices = (1, 2)
 
         self.param_names = [
             "t_ex",
@@ -51,8 +53,9 @@ class Sandix_joint_dwi_dmrs:
             "De_water",
             "f_total",
             "rs",
-            "fs_relative",
+            "fs_relative_water",
             "Di_metab",
+            "fs_relative_metab",
         ]
 
         self.param_names_water = [
@@ -60,13 +63,13 @@ class Sandix_joint_dwi_dmrs:
             "Di_water",
             "De_water",
             "f_total",
-            "rs_water",
+            "rs",
             "fs_relative_water",
         ]
 
         self.param_names_metab = [
             "Di_metab",
-            "rs_metab",
+            "rs",
             "fs_relative_metab",
         ]
 
@@ -117,20 +120,6 @@ class Sandix_joint_dwi_dmrs:
         param_lim_water,
         param_lim_metab,
     ):
-        fs_lower = max(
-            param_lim_water[5, 0],
-            param_lim_metab[2, 0],
-        )
-        fs_upper = min(
-            param_lim_water[5, 1],
-            param_lim_metab[2, 1],
-        )
-    
-        if fs_lower >= fs_upper:
-            raise ValueError(
-                "Water and metabolite fs_relative limits do not overlap."
-            )
-            
         rs_lower = max(
             param_lim_water[4, 0],
             param_lim_metab[1, 0],
@@ -139,21 +128,18 @@ class Sandix_joint_dwi_dmrs:
             param_lim_water[4, 1],
             param_lim_metab[1, 1],
         )
-    
         if rs_lower >= rs_upper:
-            raise ValueError(
-                "Water and metabolite fs_relative limits do not overlap."
-            )
-  
+            raise ValueError("Water and metabolite rs limits do not overlap.")
+
         return np.array([
             param_lim_water[0],
             param_lim_water[1],
             param_lim_water[2],
             param_lim_water[3],
-            [rs_lower, rs_upper],   #param_lim_water[3],
-            [fs_lower, fs_upper],
+            [rs_lower, rs_upper],
+            param_lim_water[5],
             param_lim_metab[0],
-            #param_lim_metab[1],
+            param_lim_metab[2],
         ], dtype=float)
 
     def split_parameters(self, x):
@@ -164,8 +150,9 @@ class Sandix_joint_dwi_dmrs:
             De_water,
             f_total,
             rs,
-            fs_relative,
+            fs_relative_water,
             Di_metab,
+            fs_relative_metab,
         ) = x
 
         params_water = np.array([
@@ -174,13 +161,13 @@ class Sandix_joint_dwi_dmrs:
             De_water,
             f_total,
             rs,
-            fs_relative,
+            fs_relative_water,
         ])
 
         params_metab = np.array([
             Di_metab,
             rs,
-            fs_relative,
+            fs_relative_metab,
         ])
 
         return params_water, params_metab
@@ -196,11 +183,11 @@ class Sandix_joint_dwi_dmrs:
         Expected ordering:
             params_water = [
                 Di_water, De_water, f_total,
-                rs_water, fs_relative
+                rs, fs_relative_water
             ]
 
             params_metab = [
-                Di_metab, rs_metab, fs_relative
+                Di_metab, rs, fs_relative_metab
             ]
         """
 
@@ -209,9 +196,14 @@ class Sandix_joint_dwi_dmrs:
             params_water[1],  # Di_water
             params_water[2],  # De_water
             params_water[3],  # f_total
-            params_water[4],  # shared water
-            params_water[5],  # shared fs_relative
+            np.clip(
+                0.5 * (params_water[4] + params_metab[1]),
+                self.lower_bounds[4],
+                self.upper_bounds[4],
+            ),
+            params_water[5],  # fs_relative_water
             params_metab[0],  # Di_metab
+            params_metab[2],  # fs_relative_metab
         ])
 
     def get_signals(

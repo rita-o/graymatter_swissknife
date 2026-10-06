@@ -2,6 +2,7 @@ import os
 import logging
 import argparse
 import numpy as np
+import nibabel as nib
 from .powderaverage.powderaverage import powder_average, save_data_as_npz
 from .models.find_model import find_model
 from .models.parameters.acq_parameters import AcquisitionParameters
@@ -42,6 +43,8 @@ def prepare_modality(
     # Load the powder average signal, b-values and diffusion time (acquisition parameters)
     powder_average_signal_npz = np.load(powder_average_signal_npz_filename)
     signal = powder_average_signal_npz['signal']
+    voxel_mask = powder_average_signal_npz['mask'].astype(bool)
+    voxel_affine = np.asarray(nib.load(updated_mask_path).affine)
     voxel_nb = len(signal)
     bvals = powder_average_signal_npz['b']
     delta = powder_average_signal_npz['delta']
@@ -49,7 +52,7 @@ def prepare_modality(
     
     # Define the parameter limits for the Non-Linear Least Squares
     microstruct_model = find_model(model_name)
-    parameter_limits = microstruct_model.param_lim
+    parameter_limits = np.array(microstruct_model.param_lim, dtype=float, copy=True)
     grid_search_nb_points = microstruct_model.grid_search_nb_points
     
     # Replace the NLS parameter limits if adjust_parameter_limits is provided
@@ -99,6 +102,8 @@ def prepare_modality(
     return {
         "signal": signal,
         "voxel_nb": len(signal),
+        "voxel_mask": voxel_mask,
+        "voxel_affine": voxel_affine,
         "model": microstruct_model,
         "acq_param": acq_param,
         "powder_average_path": powder_average_path,
@@ -222,6 +227,15 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
             f"{metab['voxel_nb']} metabolite voxels."
         )
 
+    if (
+        not np.array_equal(water["voxel_mask"], metab["voxel_mask"])
+        or not np.allclose(water["voxel_affine"], metab["voxel_affine"])
+    ):
+        raise ValueError(
+            "Water and metabolite signals must use the same voxel mask, "
+            "voxel ordering, and spatial affine for voxel-wise joint fitting."
+        )
+
     voxel_nb = water["voxel_nb"]
 
     # Combine model
@@ -251,13 +265,18 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
             params_water=initial_gt_water[voxel_idx],
             params_metab=initial_gt_metab[voxel_idx],
         )
+    initial_gt_joint = np.clip(
+        initial_gt_joint,
+        joint_model.lower_bounds,
+        joint_model.upper_bounds,
+    )
     
     # Check the optimization method
     optimization_method = optimization_method.lower()
     assert optimization_method in ['nls'], "The optimization method must be 'NLS'."
     
     # Run joint fitting
-    x_sol, x_0, residuals_water, residual_metab = nls_joint_parallel(
+    x_sol, _, residuals_water, residual_metab = nls_joint_parallel(
         signal_water=water["signal"],
         signal_metab=metab["signal"],
         microstruct_joint_model=joint_model,
