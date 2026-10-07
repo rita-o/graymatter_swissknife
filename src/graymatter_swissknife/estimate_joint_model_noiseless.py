@@ -122,6 +122,7 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
                                    fixed_parameters_metab=None, adjust_parameter_limits_metab=None, 
                                    save_nls_initialization=True,
                                    optimization_method='NLS', n_cores=-1, force_cpu=False, debug=False, 
+                                   shared_parameters="radius",
                                    ):
     """
     Estimate the noiseless NEXI model parameters for a given set of preprocessed signals,
@@ -141,6 +142,9 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
         Path to the output directory. If the directory does not exist, it will be created.
     mask_path : str, optional
         Path to the mask file. The default is None.
+    shared_parameters : str, optional
+        Joint parameters to share between water and metabolite models:
+        ``"radius"``, ``"fs"``, or ``"both"``. Defaults to ``"radius"``.
     fixed_parameters : tuple, optional
         Allows to fix some parameters of the model if not set to None. Tuple of fixed parameters for the model. 
         The tuple must have the same length as the number of parameters of the model.
@@ -243,12 +247,14 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
         joint_model = Sandi_joint_dwi_dmrs(
             water_model=water["model"],
             metabolite_model=metab["model"],
+            shared_parameters=shared_parameters,
         )
         print('Doing a Sandi water combined with Sandi intracellular metab model')
     elif water["model"].name=='SANDIX':
         joint_model = Sandix_joint_dwi_dmrs(
             water_model=water["model"],
             metabolite_model=metab["model"],
+            shared_parameters=shared_parameters,
         )
         print('Doing a Sandix water combined with Sandi intracellular metab model')
 
@@ -287,7 +293,7 @@ def estimate_joint_model_noiseless(model_name, dwi_path, bvals_path, delta_path,
         N=voxel_nb,
         max_nls_verif=5,
         n_cores=n_cores,
-        sigma_water=1.0,
+        sigma_water=10.0,
         sigma_metab=1.0,
         water_weight=1.0,
         metabolite_weight=1.0,

@@ -2,34 +2,9 @@ import numpy as np
 
 
 class Sandi_joint_dwi_dmrs:
-    """
-    Joint fit of water SANDI and intracellular metabolite SANDI.
+    """Joint water/metabolite SANDI fit.
 
-    >> Joint parameters:
-            [Di_water,
-            De_water,
-            f_total,
-            rs,          # shared parameter
-            fs_relative_water,
-            Di_metab,
-            fs_relative_metab,
-            ]
-
-
-    >> Water parameters:
-            [Di_water,
-            De_water,
-            f_total,
-            rs,
-            fs_relative_water,
-            ]
-
-
-    >> Metabolite parameters
-        [Di_metab,
-        rs,
-        fs_relative_metab,
-        ]
+    ``shared_parameters`` may be ``"radius"``, ``"fs"``, or ``"both"``.
     """
 
     def __init__(
@@ -38,23 +13,11 @@ class Sandi_joint_dwi_dmrs:
             metabolite_model,
             param_lim_water=None,
             param_lim_metab=None,
+            shared_parameters="radius",
             ):
         self.water_model = water_model
         self.metabolite_model = metabolite_model
-
-        self.n_params = 7
         self.ordered_diffusivity_indices = (0, 1)
-
-        self.param_names = [
-            "Di_water",
-            "De_water",
-            "f_total",
-            "rs",
-            "fs_relative_water",
-            "Di_metab",
-            "fs_relative_metab",
-        ]
-
         self.param_names_water = [
             "Di_water",
             "De_water",
@@ -69,10 +32,11 @@ class Sandi_joint_dwi_dmrs:
             "fs_relative_metab",
         ]
 
-       
+        self.shared_parameters = self._parse_shared_parameters(
+            shared_parameters
+        )
         if param_lim_water is None:
             param_lim_water = water_model.param_lim
-
         if param_lim_metab is None:
             param_lim_metab = metabolite_model.param_lim
 
@@ -81,20 +45,88 @@ class Sandi_joint_dwi_dmrs:
             dtype=float,
             copy=True,
         )
-        
         self.param_lim_metab = np.array(
             param_lim_metab,
             dtype=float,
             copy=True,
         )
+        self._build_parameterization()
 
-        # Build the joint parameter limits
-        self.param_lim = self.merge_parameter_limits(
-            self.param_lim_water,
-            self.param_lim_metab,
-        )
+    @staticmethod
+    def _parse_shared_parameters(shared_parameters):
+        options = {
+            "radius": frozenset(("rs",)),
+            "fs": frozenset(("fs_relative",)),
+            "both": frozenset(("rs", "fs_relative")),
+            "rs": frozenset(("rs",)),
+            "fs_relative": frozenset(("fs_relative",)),
+        }
+        if not isinstance(shared_parameters, str):
+            raise ValueError(
+                "shared_parameters must be 'radius', 'fs', or 'both'."
+            )
+        try:
+            return options[shared_parameters.lower()]
+        except KeyError as exc:
+            raise ValueError(
+                "shared_parameters must be 'radius', 'fs', or 'both'."
+            ) from exc
 
-        # Convenient format for scipy.optimize.least_squares
+    @staticmethod
+    def _parameter_key(name):
+        if name.startswith("rs"):
+            return "rs"
+        if name.startswith("fs"):
+            return "fs_relative"
+        return None
+
+    def _build_parameterization(self):
+        if self.param_lim_water.shape != (5, 2):
+            raise ValueError("Water parameter limits must have shape (5, 2).")
+        if self.param_lim_metab.shape != (3, 2):
+            raise ValueError("Metabolite parameter limits must have shape (3, 2).")
+
+        self.param_names = []
+        self.water_parameter_indices = []
+        self.metab_parameter_indices = []
+        joint_limits = []
+        shared_indices = {}
+
+        for index, name in enumerate(self.param_names_water):
+            key = self._parameter_key(name)
+            if key in self.shared_parameters:
+                joint_name = key
+                shared_indices[key] = len(self.param_names)
+            elif key is not None:
+                joint_name = f"{key}_water"
+            else:
+                joint_name = name
+            self.water_parameter_indices.append(len(self.param_names))
+            self.param_names.append(joint_name)
+            joint_limits.append(self.param_lim_water[index].copy())
+
+        for index, name in enumerate(self.param_names_metab):
+            key = self._parameter_key(name)
+            if key in self.shared_parameters:
+                joint_index = shared_indices[key]
+                joint_limits[joint_index] = np.array([
+                    max(joint_limits[joint_index][0], self.param_lim_metab[index, 0]),
+                    min(joint_limits[joint_index][1], self.param_lim_metab[index, 1]),
+                ])
+                if joint_limits[joint_index][0] >= joint_limits[joint_index][1]:
+                    raise ValueError(
+                        f"Water and metabolite {name} limits do not overlap."
+                    )
+            else:
+                joint_index = len(self.param_names)
+                if key is not None:
+                    name = f"{key}_metab"
+                self.param_names.append(name)
+                joint_limits.append(self.param_lim_metab[index].copy())
+            self.metab_parameter_indices.append(joint_index)
+
+        self.n_params = len(self.param_names)
+        self.param_lim = np.asarray(joint_limits, dtype=float)
         self.lower_bounds = self.param_lim[:, 0]
         self.upper_bounds = self.param_lim[:, 1]
      
@@ -111,94 +143,32 @@ class Sandi_joint_dwi_dmrs:
         self.lower_bounds = self.param_lim[:, 0].copy()
         self.upper_bounds = self.param_lim[:, 1].copy()
     
-    @staticmethod
-    def merge_parameter_limits(
-        param_lim_water,
-        param_lim_metab,
-    ):
-        rs_lower = max(
-            param_lim_water[3, 0],
-            param_lim_metab[1, 0],
-        )
-        rs_upper = min(
-            param_lim_water[3, 1],
-            param_lim_metab[1, 1],
-        )
-        if rs_lower >= rs_upper:
-            raise ValueError("Water and metabolite rs limits do not overlap.")
-
-        return np.array([
-            param_lim_water[0],
-            param_lim_water[1],
-            param_lim_water[2],
-            [rs_lower, rs_upper],
-            param_lim_water[4],
-            param_lim_metab[0],
-            param_lim_metab[2],
-        ], dtype=float)
-
     def split_parameters(self, x):
-        """Convert the joint vector into model-specific vectors."""
-
-        (
-            Di_water,
-            De_water,
-            f_total,
-            rs,
-            fs_relative_water,
-            Di_metab,
-            fs_relative_metab,
-        ) = x
-
-        params_water = np.array([
-            Di_water,
-            De_water,
-            f_total,
-            rs,
-            fs_relative_water,
-        ])
-       
-        params_metab = np.array([
-            Di_metab,
-            rs,
-            fs_relative_metab,
-        ])
-       
-
-        return params_water, params_metab
+        """Convert joint parameters into water and metabolite vectors."""
+        x = np.asarray(x)
+        return (
+            x[self.water_parameter_indices].copy(),
+            x[self.metab_parameter_indices].copy(),
+        )
 
     def merge_parameters(
         self,
         params_water,
         params_metab,
     ):
-        """
-        Merge model-specific vectors into the joint parameter vector.
-
-        Expected ordering:
-            params_water = [
-                Di_water, De_water, f_total,
-                rs, fs_relative_water
-            ]
-
-            params_metab = [
-                Di_metab, rs, fs_relative_metab
-            ]
-        """
-
-        return np.array([
-            params_water[0],  # Di_water
-            params_water[1],  # De_water
-            params_water[2],  # f_total
-            np.clip(
-                0.5 * (params_water[3] + params_metab[1]),
-                self.lower_bounds[3],
-                self.upper_bounds[3],
-            ),
-            params_water[4],  # fs_relative_water
-            params_metab[0],  # Di_metab
-            params_metab[2],  # fs_relative_metab
-        ])
+        """Combine modality vectors, averaging shared values within bounds."""
+        params = np.empty(self.n_params, dtype=float)
+        water_indices = set(self.water_parameter_indices)
+        for index, joint_index in enumerate(self.water_parameter_indices):
+            params[joint_index] = params_water[index]
+        for index, joint_index in enumerate(self.metab_parameter_indices):
+            if joint_index in water_indices:
+                params[joint_index] = 0.5 * (
+                    params[joint_index] + params_metab[index]
+                )
+            else:
+                params[joint_index] = params_metab[index]
+        return np.clip(params, self.lower_bounds, self.upper_bounds)
 
     def get_signals(
         self,

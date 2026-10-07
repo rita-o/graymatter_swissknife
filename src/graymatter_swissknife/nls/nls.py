@@ -55,7 +55,11 @@ def nls_loop(target_signal, microstruct_model, acq_param, nls_param_lim, initial
     x_sol = result.x
     
     # predicted signal
-    pred_signal = microstruct_model.get_signal(x_sol, acq_param)
+    pred_signal = np.asarray(microstruct_model.get_signal(x_sol, acq_param)).ravel()
+    target = np.asarray(target_signal).ravel()
+
+    if pred_signal.shape != target.shape:
+        raise ValueError("Prediction and target lengths differ.")
     
     # residuals
     residuals = target_signal - pred_signal
